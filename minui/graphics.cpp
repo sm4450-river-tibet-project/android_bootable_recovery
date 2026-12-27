@@ -45,6 +45,7 @@ static GRSurface* gr_draw = nullptr;
 static GRRotation rotation = GRRotation::NONE;
 static GRRotation touch_rotation = GRRotation::NONE;
 static PixelFormat pixel_format = PixelFormat::UNKNOWN;
+static int ui_scale = 1;
 // The graphics backend list that provides fallback options for the default backend selection.
 // For example, it will fist try DRM, then try FBDEV if DRM is unavailable.
 constexpr auto default_backends = { GraphicsBackend::DRM, GraphicsBackend::FBDEV };
@@ -405,6 +406,27 @@ int gr_init_font(const char* name, GRFont** dest) {
   font->char_width = font->texture->width / 96;
   font->char_height = font->texture->height / 2;
 
+  if (ui_scale > 1) {
+    GRSurface* tex = font->texture;
+    size_t w2 = tex->width * ui_scale;
+    size_t h2 = tex->height * ui_scale;
+    auto scaled = GRSurface::Create(w2, h2, w2 * tex->pixel_bytes, tex->pixel_bytes);
+    if (scaled) {
+      uint8_t* dst = scaled->data();
+      const uint8_t* src = tex->data();
+      for (size_t y = 0; y < h2; ++y) {
+        const uint8_t* srow = src + (y / ui_scale) * tex->row_bytes;
+        uint8_t* drow = dst + y * scaled->row_bytes;
+        for (size_t x = 0; x < w2; ++x) {
+          drow[x * tex->pixel_bytes] = srow[(x / ui_scale) * tex->pixel_bytes];
+        }
+      }
+      font->texture = scaled.release();
+      font->char_width = tex->width / 96 * ui_scale;
+      font->char_height = tex->height / 2 * ui_scale;
+    }
+  }
+
   *dest = font;
 
   return 0;
@@ -435,6 +457,9 @@ int gr_init() {
 
 int gr_init(std::initializer_list<GraphicsBackend> backends) {
   // pixel_format needs to be set before loading any resources or initializing backends.
+  ui_scale = android::base::GetIntProperty("ro.recovery.ui.scale", 1);
+  if (ui_scale < 1) ui_scale = 1;
+  if (ui_scale > 4) ui_scale = 4;
   std::string format = android::base::GetProperty("ro.minui.pixel_format", "");
   if (format == "ABGR_8888") {
     pixel_format = PixelFormat::ABGR;
